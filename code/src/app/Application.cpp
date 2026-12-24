@@ -46,21 +46,10 @@ static constexpr uint8_t BADGER_VERSION_SAMPLE_BIT_DEPTH = 6;
 
 bool Application::Init()
 {
-    clock_.Init(Badger::audio.GetCallbackRate());
-    sequencer_.Init();
-    presets_.GetDsp().Init(Badger::audio.GetSampleRate(),
-                           Badger::audio.GetCallbackRate());
-
-    presets_.GetParams().notes.fill(0);
-    presets_.GetParams().triggers.fill(false);
-
-    presets_.Init();
-
-#if VERSION_PLAYS_BADGER
-    static constexpr auto kVersionSample = EightBitSamplePlayer::Compress<BADGER_VERSION_SAMPLE_RATE, BADGER_VERSION_SAMPLE_BIT_DEPTH, 8000>(samples_badger);
-    version_sample_player_.Init(Badger::audio.GetSampleRate(), kVersionSample.sample_rate, kVersionSample.bit_depth);
-    version_sample_player_.Load(kVersionSample.data, kVersionSample.sample_count);
-#endif
+    for (auto osc : oscs)
+    {
+	osc.Init();
+    }
 
     if (Badger::buttons.PressedRaw(Buttons::Button::Y))
     {
@@ -759,95 +748,6 @@ void Application::ProcessPendingPresetCc()
 
 void Application::AudioLoop(AudioInterface::Buffer output_buffer)
 {
-
-#if MEASURE_AUDIO_LOOP
-    Badger::connectivity.SetDebugPin(true);
-#endif
-
-    ClockSource::Inputs clock_inputs = ProcessIncomingMidi();
-    clock_inputs.external_sync_edge = Badger::connectivity.ConsumeClockInEdge();
-
-    auto clock_result = clock_.Process(clock_inputs);
-
-    // Handle outgoing MIDI real-time messages
-    PrepareOutgoingMidi(clock_result);
-
-    // Handle sequencer reset when sending MIDI start
-    if (clock_result.midi_start)
-    {
-        sequencer_.Reset();
-    }
-
-#if !MEASURE_AUDIO_LOOP
-    Badger::connectivity.SetClockOut(clock_.GetHalfDutyOutput());
-#endif
-
-    sequencer_.Process(clock_result.step);
-
-    if (clock_result.realign_to >= 0)
-    {
-        sequencer_.RealignTo(clock_result.realign_to);
-    }
-
-    if (clock_result.step && sequencer_.GetStep() % 4 == 0)
-    {
-        scroll_presets_flag_ = true;
-    }
-
-    // Schedule primary-track MIDI notes in audio loop, emit them later in UI loop.
-    midi_note_sender_.ProcessPrimaryTrack(clock_result,
-                                          clock_.GetState(),
-                                          Badger::midi.GetChannel(),
-                                          sequencer_.IsNowTrigger(TrackSequencer::Track::PRIMARY),
-                                          sequencer_.GetCurrentMelodyNote(TrackSequencer::Track::PRIMARY));
-
-    auto &params = presets_.GetParams();
-
-    // Update triggers and notes (when internal mode is active)
-    if (params.play_mode == Preset::PlayMode::INTERNAL)
-    {
-        for (auto track : EnumRange<TrackSequencer::Track>())
-        {
-            if (sequencer_.IsNowTrigger(track))
-            {
-                params.triggers[track] = true;
-                params.notes[track] = sequencer_.GetCurrentMelodyNote(track);
-            }
-        }
-    }
-
-    if (RegularOperation())
-    {
-        // Run the normal preset audio loop
-        presets_.GetCurrent().AudioLoop(output_buffer);
-
-        // Apply volume compensation and MIDI velocity gain.
-        // The master volume is applied later, by the AudioInterface to the DAC only, so the USB audio stream
-        // gets the full level whatever the volume knob says.
-        const q15_t compensation = presets_.GetCurrent().GetVolumeCompensation();
-        for (auto &[left, right] : output_buffer)
-        {
-            SlewMidiVelocityGain();
-            const q15_t gain = q15_mult(compensation, midi_velocity_gain_current_);
-            left = q15_mult(left, gain);
-            right = q15_mult(right, gain);
-        }
-    }
-    else
-    {
-#if VERSION_PLAYS_BADGER
-        // Play version announcement
-        for (auto &frame : output_buffer)
-        {
-            const q15_t sample = version_sample_player_.Process(); // The AudioInterface applies the volume
-            frame = {sample, sample};
-        }
-#endif
-    }
-
-#if MEASURE_AUDIO_LOOP
-    Badger::connectivity.SetDebugPin(false);
-#endif
 }
 
 ClockSource::Inputs Application::ProcessIncomingMidi()

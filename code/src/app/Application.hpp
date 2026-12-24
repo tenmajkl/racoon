@@ -95,20 +95,8 @@ private:
         volatile bool cont = false;
     };
 
-    /**
-     * @brief Active transport/tempo source (internal, MIDI, or external).
-     */
-    Clock clock_;
-
-    /**
-     * @brief Shared sequencer producing rhythm triggers and melody notes.
-     */
-    TrackSequencer sequencer_;
-
-    /**
-     * @brief Preset bank with shared DSP and shared preset parameters.
-     */
-    Presets presets_;
+    Oscillator oscs[4];
+    AdsrEnv envs[4];
 
     /**
      * @brief Master output gain in q15 domain, handed to the AudioInterface, which applies it to the DAC only.
